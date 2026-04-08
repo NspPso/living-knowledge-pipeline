@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+.venv/
+knowledge_base/
+agent_output/
+*.pyc

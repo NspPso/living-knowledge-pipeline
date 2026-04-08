@@ -1,0 +1,37 @@
+[project]
+name = "Living Knowledge Base"
+workspace_root = "knowledge_base"
+
+[sources]
+paths = [
+  "README.md",
+]
+include_extensions = [".md", ".txt", ".pdf", ".docx", ".pptx", ".png", ".jpg", ".jpeg", ".csv", ".json", ".py", ".r", ".twb", ".twbx"]
+exclude_patterns = [".git", "__pycache__", ".autoagent", "agent_output", "knowledge_base"]
+
+[compile]
+summary_sentences = 4
+evidence_sentences = 5
+max_concepts = 8
+max_related_links = 4
+
+[llm]
+provider = "openai"
+enabled = true
+api_key_env_var = "OPENAI_API_KEY"
+base_url = "https://api.openai.com/v1"
+store = false
+compile_with_llm = true
+qa_with_llm = true
+compile_model = "gpt-5.4-mini"
+qa_model = "gpt-5.4"
+compile_reasoning_effort = "none"
+qa_reasoning_effort = "low"
+compile_verbosity = "low"
+qa_verbosity = "medium"
+max_source_chars = 24000
+max_context_chars = 18000
+timeout_seconds = 90
+
+[outputs]
+chart_top_n = 10
