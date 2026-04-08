@@ -6,11 +6,18 @@ from pathlib import Path
 from living_knowledge_pipeline.compiler import compile_sources, load_articles
 from living_knowledge_pipeline.config import ensure_workspace, load_config, write_default_config
 from living_knowledge_pipeline.exporters import export_everything
-from living_knowledge_pipeline.indexing import load_search_index, search_articles, write_indexes
+from living_knowledge_pipeline.indexing import (
+    build_navigation_guide,
+    load_concept_map,
+    load_search_index,
+    search_articles,
+    write_indexes,
+)
 from living_knowledge_pipeline.ingest import ingest_sources, load_manifest
 from living_knowledge_pipeline.llm import live_doctor_check, llm_status
 from living_knowledge_pipeline.linter import lint_articles
 from living_knowledge_pipeline.qa import compose_answer
+from living_knowledge_pipeline.text_utils import pretty_label, slugify
 from living_knowledge_pipeline.workspace_artifacts import append_log_entry, ensure_schema_file
 
 
@@ -47,6 +54,9 @@ def parse_args() -> argparse.Namespace:
 
     search_parser = subparsers.add_parser("search", help="Search the compiled wiki")
     search_parser.add_argument("query", nargs="+")
+
+    guide_parser = subparsers.add_parser("guide", help="Suggest the best wiki entrypoints for a question")
+    guide_parser.add_argument("query", nargs="+")
 
     ask_parser = subparsers.add_parser("ask", help="Ask a question against the wiki")
     ask_parser.add_argument("question", nargs="+")
@@ -200,6 +210,41 @@ def main() -> int:
             print(f"{hit.title} ({hit.score:.2f})")
             print(f"  articles/{hit.slug}.md")
             print(f"  {hit.excerpt}")
+        return 0
+    if args.command == "guide":
+        query = " ".join(args.query)
+        articles = load_articles(config)
+        search_index = load_search_index(config)
+        concept_map = load_concept_map(config)
+        guide = build_navigation_guide(query, articles=articles, search_index=search_index, concept_map=concept_map)
+        print(f"Wiki guide for: {query}")
+        print("Start with:")
+        print("  knowledge_base/index.md")
+        print("  knowledge_base/wiki/topic-map.md")
+        categories = list(guide["categories"])
+        concepts = list(guide["concepts"])
+        hits = list(guide["hits"])
+        if categories:
+            print("\nSuggested categories:")
+            for category in categories:
+                print(f"  - {pretty_label(category)}")
+                print(f"    wiki/categories/{slugify(category)}.md")
+        if concepts:
+            print("\nSuggested concepts:")
+            for concept in concepts:
+                print(f"  - {pretty_label(concept)}")
+                print(f"    wiki/concepts/{slugify(concept)}.md")
+        if hits:
+            print("\nTop notes:")
+            article_lookup = {article.slug: article for article in articles}
+            for hit in hits:
+                article = article_lookup.get(hit.slug)
+                category = pretty_label(article.category) if article else "Unknown"
+                print(f"  - {hit.title} [{category}] ({hit.score:.2f})")
+                print(f"    wiki/articles/{hit.slug}.md")
+                print(f"    {hit.excerpt}")
+        else:
+            print("\nNo strong wiki hits found. Fall back to general knowledge after checking the index/topic map.")
         return 0
     if args.command == "ask":
         question = " ".join(args.question)

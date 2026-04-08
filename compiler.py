@@ -11,6 +11,7 @@ from living_knowledge_pipeline.models import SourceRecord, WikiArticle
 from living_knowledge_pipeline.text_utils import (
     extractive_summary,
     jaccard_similarity,
+    normalize_whitespace,
     pretty_label,
     slugify,
     top_terms,
@@ -87,6 +88,18 @@ def llm_article_parts(config: WorkspaceConfig, record: SourceRecord, text: str) 
         return summary, evidence[: config.evidence_sentences], concepts[: config.max_concepts]
     except Exception:
         return None
+
+
+def normalize_concepts(concepts: list[str]) -> list[str]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for concept in concepts:
+        canonical = normalize_whitespace(slugify(concept).replace("-", " "))
+        if not canonical or canonical in seen:
+            continue
+        seen.add(canonical)
+        normalized.append(canonical)
+    return normalized
 
 
 def attach_related_articles(articles: list[WikiArticle], max_related_links: int) -> None:
@@ -187,18 +200,87 @@ def render_article(article: WikiArticle, linkable_concepts: set[str]) -> str:
     )
 
 
+def category_topic_groups(
+    items: list[WikiArticle],
+    global_concept_counts: Counter[str],
+) -> tuple[list[tuple[str, int]], dict[str, list[WikiArticle]], list[WikiArticle]]:
+    sorted_items = sorted(items, key=lambda article: article.title.lower())
+    if len(sorted_items) < 3:
+        return [], {}, sorted_items
+    concept_counts = Counter(concept for article in sorted_items for concept in set(article.concepts))
+    shared_concepts = [
+        (concept, count)
+        for concept, count in concept_counts.items()
+        if count >= 2 and count < len(sorted_items)
+    ]
+    shared_concepts.sort(
+        key=lambda item: (-item[1], -global_concept_counts.get(item[0], 0), item[0])
+    )
+    if not shared_concepts:
+        return [], {}, sorted_items
+    candidate_concepts = {concept for concept, _ in shared_concepts}
+    grouped: dict[str, list[WikiArticle]] = defaultdict(list)
+    ungrouped: list[WikiArticle] = []
+    for article in sorted_items:
+        choices = [concept for concept in article.concepts if concept in candidate_concepts]
+        if not choices:
+            ungrouped.append(article)
+            continue
+        primary = sorted(
+            choices,
+            key=lambda concept: (
+                -concept_counts[concept],
+                -global_concept_counts.get(concept, 0),
+                concept,
+            ),
+        )[0]
+        grouped[primary].append(article)
+    stable_groups: dict[str, list[WikiArticle]] = {}
+    for concept, _ in shared_concepts:
+        members = grouped.get(concept, [])
+        if len(members) >= 2:
+            stable_groups[concept] = members
+        else:
+            ungrouped.extend(members)
+    return shared_concepts, stable_groups, sorted(ungrouped, key=lambda article: article.title.lower())
+
+
 def render_category_pages(config: WorkspaceConfig, articles: list[WikiArticle]) -> None:
     grouped: dict[str, list[WikiArticle]] = defaultdict(list)
+    global_concept_counts = Counter(concept for article in articles for concept in article.concepts)
     for article in articles:
         grouped[article.category].append(article)
     for category, items in grouped.items():
+        shared_concepts, topic_groups, ungrouped = category_topic_groups(items, global_concept_counts)
         lines = [
             f"# {pretty_label(category)}",
             "",
             f"- Notes: {len(items)}",
             "",
         ]
-        for item in sorted(items, key=lambda article: article.title.lower()):
+        if shared_concepts:
+            lines.extend(["## Shared Concepts", ""])
+            for concept, count in shared_concepts[:8]:
+                lines.append(
+                    f"- [[concepts/{slugify(concept)}|{pretty_label(concept)}]] ({count} notes)"
+                )
+            lines.append("")
+        if topic_groups:
+            lines.append("## Topic Groups")
+            for concept, members in topic_groups.items():
+                lines.extend(
+                    [
+                        "",
+                        f"### {pretty_label(concept)}",
+                        f"- Notes: {len(members)}",
+                    ]
+                )
+                for item in members:
+                    lines.append(f"- [[articles/{item.slug}|{item.title}]]")
+            lines.append("")
+        lines.append("## Other Notes" if topic_groups else "## Notes")
+        lines.append("")
+        for item in ungrouped:
             lines.append(f"- [[articles/{item.slug}|{item.title}]]")
         (config.wiki_categories_dir / f"{slugify(category)}.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -219,6 +301,7 @@ def render_home_page(config: WorkspaceConfig, articles: list[WikiArticle]) -> No
         "- [Workspace index](../index.md)",
         "- [Schema guide](../AGENTS.md)",
         "- [Activity log](../log.md)",
+        "- [Topic map](topic-map.md)",
         "",
         "## Source Types",
     ]
@@ -253,6 +336,7 @@ def compile_sources(config: WorkspaceConfig, records: list[SourceRecord]) -> lis
             summary, evidence, concepts = local_article_parts(config, record, text)
         else:
             summary, evidence, concepts = llm_parts
+        concepts = normalize_concepts(concepts)
         slug = record.source_id
         if slug in used_slugs:
             slug = f"{slug}-{len(used_slugs)}"

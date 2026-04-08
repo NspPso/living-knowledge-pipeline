@@ -18,6 +18,7 @@ Maintain this folder as a living research wiki. Raw sources are the source of tr
 - `wiki/articles/` holds one source note per ingested document.
 - `wiki/categories/` holds landing pages that group related source notes.
 - `wiki/concepts/` holds concept pages for ideas that recur across multiple notes.
+- `wiki/topic-map.md` highlights cross-category themes and the strongest subtopics inside each category.
 - `wiki/answers/` holds filed-back answers that are worth keeping as durable research artifacts.
 - `index.md` is the human and LLM navigation map for the current wiki. Read it first when orienting.
 - `log.md` is an append-only timeline of ingest, query, lint, and refresh operations.
@@ -42,9 +43,9 @@ Maintain this folder as a living research wiki. Raw sources are the source of tr
 5. Append an `ingest` entry to `log.md`.
 
 ### Query
-1. Start from `index.md` to find likely notes.
+1. Start from `index.md` and `wiki/topic-map.md`, or run `python -m living_knowledge_pipeline.cli guide "<question>"`.
 2. Read the most relevant pages in `wiki/`.
-3. Answer with explicit note citations.
+3. Answer with explicit note citations and add outside knowledge only as a clearly marked extension.
 4. File the answer to `wiki/answers/` when it will be useful again.
 5. Append a `query` entry to `log.md`.
 
@@ -91,12 +92,21 @@ def write_workspace_index(config: WorkspaceConfig, articles: list[WikiArticle]) 
     grouped: dict[str, list[WikiArticle]] = defaultdict(list)
     source_counts = Counter(article.source_type for article in articles)
     concept_counts = Counter(concept for article in articles for concept in article.concepts)
+    concept_categories: dict[str, set[str]] = defaultdict(set)
     categories = sorted({article.category for article in articles})
     repeated_concepts = [(concept, count) for concept, count in concept_counts.items() if count >= 2]
     last_compiled = max((article.compiled_at for article in articles), default="n/a")
 
     for article in articles:
         grouped[article.category].append(article)
+        for concept in article.concepts:
+            concept_categories[concept].add(article.category)
+    cross_cutting_topics = [
+        (concept, count, sorted(concept_categories[concept]))
+        for concept, count in repeated_concepts
+        if len(concept_categories[concept]) >= 2
+    ]
+    cross_cutting_topics.sort(key=lambda item: (-len(item[2]), -item[1], item[0]))
 
     lines = [
         f"# {config.project_name} Index",
@@ -115,6 +125,7 @@ def write_workspace_index(config: WorkspaceConfig, articles: list[WikiArticle]) 
         "| --- | --- |",
         f"| {markdown_link('AGENTS.md', 'AGENTS.md')} | Schema and workflow rules for maintaining the wiki. |",
         f"| {markdown_link('log.md', 'log.md')} | Append-only history of ingest, query, lint, and refresh operations. |",
+        f"| {markdown_link('wiki/topic-map.md', 'wiki/topic-map.md')} | Cross-category themes and the main subtopics inside each category. |",
         f"| {markdown_link('wiki/Home.md', 'wiki/Home.md')} | Landing page with snapshot stats and suggested queries. |",
         "",
         "## Source Mix",
@@ -136,6 +147,18 @@ def write_workspace_index(config: WorkspaceConfig, articles: list[WikiArticle]) 
             lines.append(
                 f"| {markdown_link(article.title, rel_path)} | {pretty_label(article.category)} | "
                 f"{pretty_label(article.source_type)} | {one_line(article.summary)} |"
+            )
+
+    lines.extend(["", "## Cross-Cutting Topics"])
+    if not cross_cutting_topics:
+        lines.append("No cross-category topics have been promoted yet.")
+    else:
+        lines.extend(["| Topic | Notes | Categories |", "| --- | ---: | --- |"])
+        for concept, count, categories_for_concept in cross_cutting_topics[:12]:
+            rel_path = f"wiki/concepts/{slugify(concept)}.md"
+            lines.append(
+                f"| {markdown_link(pretty_label(concept), rel_path)} | {count} | "
+                f"{', '.join(pretty_label(category) for category in categories_for_concept)} |"
             )
 
     lines.extend(["", "## Concept Pages"])
